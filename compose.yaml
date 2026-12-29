@@ -1,0 +1,59 @@
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Run the setup script first}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Run the setup script first}
+      READER_DB_PASSWORD: ${READER_DB_PASSWORD:?Run the setup script first}
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./database:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_ROOT_PASSWORD mysql -h 127.0.0.1 -uroot -e 'SELECT 1' >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  backend:
+    build: ./backend
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/sqlagent_db?allowPublicKeyRetrieval=true&useSSL=false
+      SPRING_DATASOURCE_USERNAME: sqlagent_app
+      SPRING_DATASOURCE_PASSWORD: ${APP_DB_PASSWORD}
+      SPRING_DATA_REDIS_HOST: redis
+      SQLAGENT_READER_URL: jdbc:mysql://mysql:3306/company_db?allowPublicKeyRetrieval=true&useSSL=false&allowMultiQueries=false&socketTimeout=7000
+      SQLAGENT_READER_PASSWORD: ${READER_DB_PASSWORD}
+      SQLAGENT_JWT_SECRET: ${JWT_SECRET:?Run the setup script first}
+      SQLAGENT_AI_MODE: ${AI_MODE:-demo}
+      SQLAGENT_GEMINI_KEY: ${GEMINI_API_KEY:-}
+      SQLAGENT_GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      SQLAGENT_AI_DAILY_LIMIT: ${AI_DAILY_LIMIT:-20}
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8080/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 25
+  frontend:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+volumes:
+  mysql_data:
+  redis_data:
